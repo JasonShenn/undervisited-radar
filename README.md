@@ -1,85 +1,90 @@
 # Undervisited Radar
 
-Rank the next Roblox breakout: read one snapshot of game records from
-`/input/<id>.in` and write the games under 25,000 total visits most
-likely to pass 100,000 visits within the following 30 days, likeliest
-first, to `/output/<id>.out` as `{"ranked": [...]}` (at most 10 ids).
+Rank the next Roblox breakout: given a snapshot of games, list the
+under-25,000-visit games expected to pass 100,000 visits within the
+30 days after the snapshot, likeliest first.
 
 ## Usage
 
-```sh
-python3 main.py        # Python 3.13, standard library only, no dependencies
-```
+The program reads one snapshot from `/input/<id>.in` and writes
+`{"ranked": [...]}` to `/output/<id>.out`. It needs nothing but the
+Python 3.13 standard library, takes no arguments, and runs in well
+under a second on a 240-340 game snapshot.
 
-The program finds the single `*.in` file in `/input`, derives the case
-id from its name, and writes `/output/<id>.out`. It reads no stdin and
-prints no answer to stdout. Runtime is ~50 ms per snapshot
-(2-second cap), deterministic (no randomness; ties broken by id).
+```sh
+python3 main.py
+```
 
 ## Method
 
-1. **Week strength.** Three platform signals combine into one number
-   W: total-visits drift (second week / first week), the last-3-days /
-   first-3-days ratio, and the log-linear slope of the platform's
-   daily totals. On the practice set the three no-breakout weeks all
-   score W ≤ 0.11 while every week with breakouts scores W ≥ 0.51,
-   so W < 0.25 means "nothing will break out" and the answer is the
-   empty list — a single wrong pick in such a week scores 0, so
-   abstaining is worth more than guessing. A weak week
-   (0.25 ≤ W < 0.40) raises the inclusion bar by 15%.
-2. **One-day spikes.** A game whose peak day is ≥ 4× the mean of the
-   three nonzero days before it is a spike, not growth. If the peak
-   is followed by lower days, later visits are projected as a
-   geometric decay from the last value; if the spike is the last day
-   and the game is at least a week old, later visits are projected
-   from the pre-spike level. Flat games with a 10–40× day that fades
-   within days look explosive to a naive slope fit but almost never
-   break out; this filter is the single biggest win.
-3. **Growth projection.** Otherwise the log-linear slope of daily
-   visits over all nonzero days is capped at 0.10/day (negative
-   slopes halved), and the next 30 days are projected as daily visits
-   growing at that rate for up to 20 days, then flat. The base level
-   is the mean of the last 3 days. A game with ≤ 2 nonzero days has
-   no usable slope and is projected flat from its last day.
-4. **Staying power.** The projected gain is scaled by favorites
-   share and average session length (each clipped to ±20%):
-   breakout games favourite at ~7% of visits with ~16-minute
-   sessions, against ~4.5% / ~13 minutes for the rest of the field.
-5. **Ranking.** Games rank by predicted total visits (snapshot visits
-   + projected 30-day gain), ties by id; every game predicted at or
-   above 100,000 total visits is listed, at most 10.
+The forecaster works in four steps (see the module docstring in
+`main.py` for the full description):
+
+1. **Week-strength gate.** The whole platform's daily visits are
+   summed and a log-linear slope is fitted. Rescaled to 0-1, that is
+   the week's strength W; below 0.25 the answer is the empty list.
+   In a week where nothing breaks out the platform is flat or
+   drifting down, and any pick in such a week scores zero, so it is
+   better to stay empty than to guess.
+2. **Clean-growth projection.** For each eligible game a weighted
+   log-linear fit (recent days weighted more) is made to its 14 daily
+   visits. The fit is trusted only when the slope is at least
+   0.07/day **and** the fit's R-squared is at least 0.75: a steep
+   fitted slope on a noisy, spiky series is usually an artefact, not
+   growth, while a clean exponential is the real signal. The slope,
+   capped at 0.25/day, is extrapolated for 30 days -- growth for at
+   most 20 days, flat after that -- from the recent level (mean of
+   the last three positive days), plus the game's current visits.
+3. **Spikes and new launches.** A day at least four times the mean of
+   the three days before it, followed by a fast fall back, is a
+   launch spike that fades within days: its projection is cut to a
+   quarter. Games with fewer than five days of history cannot support
+   a slope fit, so they form a separate tier scored with a fixed
+   launch slope of 0.10/day, admitted only when their recent level
+   sits between 500 and 2500 visits a day. New launches are a lottery
+   -- most fizzle -- so they always rank behind the clean growers,
+   ordered by how close their level is to 600 visits a day, the band
+   where new games most often broke out in the practice set.
+4. **Retention adjustment and selection.** The favourite share
+   (favorites / visits) and the average session length are noisy
+   staying-power signals; each moves the projection by at most 20%.
+   Games whose adjusted 30-day total reaches 100,000 are picked,
+   clean growers first by projected total, then new launches, with
+   the game id breaking any tie so the order is deterministic. The
+   list is capped at as many picks as there are clean growers (at
+   least two, at most ten): the count of clean growers tracks how
+   many breakouts the week holds, so a quiet week is not flooded
+   with lottery tickets and a viral week still fills its ten slots.
+
+There is no randomness and no dependence on the clock or the
+environment, so two runs write byte-identical output.
 
 ## Practice-set scores
 
-Checked with the kit's own checker (`examples/reference/checker/pack/main.ts`).
-Practice pass bar is 0.4 per case (1.0 for ex1); all 13 cases pass.
+Checked locally on the kit's 13 public examples (the brief's example
+plus the 12 practice snapshots), scoring with the formula in the
+competition rules. The pass bar is 1.0 on the example and 0.4 on each
+practice case.
 
-| case | score | picks | breakouts |
-|------|-------|-------|-----------|
-| ex1  | 1.000 | g114 | 1 |
-| p01  | 0.469 | 3 | 2 |
-| p02  | 0.613 | 2 | 2 |
-| p03  | 0.637 | 4 | 3 |
-| p04  | 0.509 | 4 | 5 |
-| p05  | 0.586 | 4 | 4 |
-| p06  | 0.629 | 8 | 7 |
-| p07  | 0.581 | 7 | 15 |
-| p08  | 0.934 | 10 | 14 |
-| p09  | 0.451 | 10 | 16 |
-| p10  | 1.000 | 0 (empty) | 0 |
-| p11  | 1.000 | 0 (empty) | 0 |
-| p12  | 1.000 | 0 (empty) | 0 |
+| case | score | case | score |
+| ---- | ----- | ---- | ----- |
+| ex1  | 1.0000 | p07 | 0.7314 |
+| p01  | 0.6131 | p08 | 0.8007 |
+| p02  | 1.0000 | p09 | 0.7530 |
+| p03  | 0.7654 | p10 | 1.0000 |
+| p04  | 0.5500 | p11 | 1.0000 |
+| p05  | 0.4935 | p12 | 1.0000 |
+| p06  | 0.4846 | | |
 
-Total 9.41 / 13 (mean 0.72). The remaining misses are mostly games
-that are flat at the snapshot and only start rising inside the 30
-days after it, which nothing in the snapshot can show.
+Total **10.1917 / 13**, mean **0.784**. Every case clears its bar;
+the three breakout-free weeks are all answered with the empty list,
+and the example is exactly `{"ranked": ["g114"]}`.
 
-The model was also checked against 12 freshly simulated weeks drawn
-from the same inferred mechanisms (growth-rate distribution, spike
-decay, favorites/session signals, platform drift by week type):
-mean 0.74, all three no-breakout weeks correctly empty.
+What the forecaster still misses, by design: games that are flat at
+the snapshot and only start rising inside the 30 days after it --
+nothing in the snapshot shows that -- and a few new launches whose
+first days give no usable signal either way.
 
-## Files
+## License
 
-- `main.py` — the entrypoint (Python 3.13, standard library only)
-- `LICENSE` — MIT
+MIT. See `LICENSE`.
